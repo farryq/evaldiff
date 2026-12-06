@@ -1,0 +1,24 @@
+name: 'evaldiff LLM Eval Regression Gate'
+description: 'Compare baseline vs candidate LLM eval JSON/JSONL runs in CI and fail on regressions.'
+inputs:
+  baseline:
+    description: 'Path to baseline eval JSON/JSONL file'
+    required: true
+  candidate:
+    description: 'Path to candidate eval JSON/JSONL file'
+    required: true
+  fail-on-regression:
+    description: 'Fail CI if any previously passing case regressed'
+    required: false
+    default: 'true'
+runs:
+  using: 'composite'
+  steps:
+    - name: Run evaldiff
+      shell: bash
+      run: |
+        ARGS="${{ inputs.baseline }} ${{ inputs.candidate }} --format markdown"
+        if [ "${{ inputs.fail-on-regression }}" = "true" ]; then
+          ARGS="$ARGS --fail-on-regression"
+        fi
+        npx -y @farryq/evaldiff $ARGS >> "$GITHUB_STEP_SUMMARY"

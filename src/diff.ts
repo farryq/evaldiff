@@ -1,0 +1,203 @@
+import fs from 'node:fs';
+
+export interface EvalCase {
+  id: string;
+  passed: boolean;
+  score: number;
+  latencyMs: number;
+  tokens: number;
+  costUsd: number;
+  category?: string;
+}
+
+export interface CaseDelta {
+  id: string;
+  status: 'regressed' | 'improved' | 'unchanged-pass' | 'unchanged-fail' | 'added' | 'removed';
+  baseScore?: number;
+  candScore?: number;
+  scoreDelta: number;
+  latencyDeltaMs: number;
+  tokenDelta: number;
+}
+
+export interface EvalDiffReport {
+  baselineCount: number;
+  candidateCount: number;
+  baselinePassRatePct: number;
+  candidatePassRatePct: number;
+  passRateDeltaPct: number;
+  baselineAvgScore: number;
+  candidateAvgScore: number;
+  scoreDelta: number;
+  baselineAvgLatencyMs: number;
+  candidateAvgLatencyMs: number;
+  latencyDeltaPct: number;
+  baselineTotalTokens: number;
+  candidateTotalTokens: number;
+  tokenDeltaPct: number;
+  baselineTotalCostUsd: number;
+  candidateTotalCostUsd: number;
+  regressedCount: number;
+  improvedCount: number;
+  cases: CaseDelta[];
+}
+
+function asNum(v: unknown, fallback = 0): number {
+  return typeof v === 'number' && Number.isFinite(v) ? v : fallback;
+}
+
+export function parseEvalContent(raw: string): EvalCase[] {
+  const trimmed = raw.trim();
+  if (!trimmed) return [];
+  let records: unknown[];
+  if (trimmed.startsWith('[')) {
+    records = JSON.parse(trimmed) as unknown[];
+  } else if (trimmed.startsWith('{') && !trimmed.includes('\n{')) {
+    const obj = JSON.parse(trimmed) as Record<string, unknown>;
+    records = Array.isArray(obj.results)
+      ? obj.results
+      : Array.isArray(obj.cases)
+        ? obj.cases
+        : [obj];
+  } else {
+    records = trimmed
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean)
+      .map((l) => JSON.parse(l) as unknown);
+  }
+
+  return records
+    .filter((r): r is Record<string, unknown> => Boolean(r && typeof r === 'object'))
+    .map((r, idx) => {
+      const id = String(r.id ?? r.case_id ?? r.name ?? `case-${idx + 1}`);
+      const score = asNum(r.score, r.passed === true ? 1 : 0);
+      const passed = typeof r.passed === 'boolean' ? r.passed : score >= 0.5;
+      return {
+        id,
+        passed,
+        score,
+        latencyMs: asNum(r.latency_ms ?? r.latencyMs),
+        tokens: asNum(r.tokens ?? r.total_tokens),
+        costUsd: asNum(r.cost_usd ?? r.costUsd),
+        category: typeof r.category === 'string' ? r.category : undefined,
+      };
+    });
+}
+
+export function loadEvalFile(filePath: string): EvalCase[] {
+  return parseEvalContent(fs.readFileSync(filePath, 'utf8'));
+}
+
+function pctChange(oldVal: number, newVal: number): number {
+  if (oldVal === 0) return newVal === 0 ? 0 : 100;
+  return Number((((newVal - oldVal) / oldVal) * 100).toFixed(1));
+}
+
+export function diffEvalRuns(baseline: EvalCase[], candidate: EvalCase[]): EvalDiffReport {
+  const baseMap = new Map(baseline.map((c) => [c.id, c]));
+  const candMap = new Map(candidate.map((c) => [c.id, c]));
+  const allIds = [...new Set([...baseMap.keys(), ...candMap.keys()])];
+
+  const cases: CaseDelta[] = [];
+  let regressedCount = 0;
+  let improvedCount = 0;
+
+  for (const id of allIds) {
+    const b = baseMap.get(id);
+    const c = candMap.get(id);
+    if (b && c) {
+      let status: CaseDelta['status'];
+      if (b.passed && !c.passed) {
+        status = 'regressed';
+        regressedCount += 1;
+      } else if (!b.passed && c.passed) {
+        status = 'improved';
+        improvedCount += 1;
+      } else {
+        status = c.passed ? 'unchanged-pass' : 'unchanged-fail';
+      }
+      cases.push({
+        id,
+        status,
+        baseScore: b.score,
+        candScore: c.score,
+        scoreDelta: Number((c.score - b.score).toFixed(3)),
+        latencyDeltaMs: Math.round(c.latencyMs - b.latencyMs),
+        tokenDelta: c.tokens - b.tokens,
+      });
+    } else if (c) {
+      cases.push({
+        id,
+        status: 'added',
+        candScore: c.score,
+        scoreDelta: c.score,
+        latencyDeltaMs: c.latencyMs,
+        tokenDelta: c.tokens,
+      });
+    } else if (b) {
+      cases.push({
+        id,
+        status: 'removed',
+        baseScore: b.score,
+        scoreDelta: -b.score,
+        latencyDeltaMs: -b.latencyMs,
+        tokenDelta: -b.tokens,
+      });
+    }
+  }
+
+  const passRate = (arr: EvalCase[]) =>
+    arr.length ? Number(((arr.filter((x) => x.passed).length / arr.length) * 100).toFixed(1)) : 0;
+  const avg = (arr: EvalCase[], fn: (x: EvalCase) => number) =>
+    arr.length ? arr.reduce((s, x) => s + fn(x), 0) / arr.length : 0;
+
+  const basePR = passRate(baseline);
+  const candPR = passRate(candidate);
+  const baseAvgScore = Number(avg(baseline, (x) => x.score).toFixed(3));
+  const candAvgScore = Number(avg(candidate, (x) => x.score).toFixed(3));
+  const baseAvgLat = Math.round(avg(baseline, (x) => x.latencyMs));
+  const candAvgLat = Math.round(avg(candidate, (x) => x.latencyMs));
+  const baseTok = baseline.reduce((s, x) => s + x.tokens, 0);
+  const candTok = candidate.reduce((s, x) => s + x.tokens, 0);
+  const baseCost = Number(baseline.reduce((s, x) => s + x.costUsd, 0).toFixed(4));
+  const candCost = Number(candidate.reduce((s, x) => s + x.costUsd, 0).toFixed(4));
+
+  return {
+    baselineCount: baseline.length,
+    candidateCount: candidate.length,
+    baselinePassRatePct: basePR,
+    candidatePassRatePct: candPR,
+    passRateDeltaPct: Number((candPR - basePR).toFixed(1)),
+    baselineAvgScore: baseAvgScore,
+    candidateAvgScore: candAvgScore,
+    scoreDelta: Number((candAvgScore - baseAvgScore).toFixed(3)),
+    baselineAvgLatencyMs: baseAvgLat,
+    candidateAvgLatencyMs: candAvgLat,
+    latencyDeltaPct: pctChange(baseAvgLat, candAvgLat),
+    baselineTotalTokens: baseTok,
+    candidateTotalTokens: candTok,
+    tokenDeltaPct: pctChange(baseTok, candTok),
+    baselineTotalCostUsd: baseCost,
+    candidateTotalCostUsd: candCost,
+    regressedCount,
+    improvedCount,
+    cases,
+  };
+}
+
+export function buildDemoRuns(): { baseline: EvalCase[]; candidate: EvalCase[] } {
+  const baseline: EvalCase[] = [
+    { id: 'sql-join-01', passed: true, score: 1.0, latencyMs: 820, tokens: 1200, costUsd: 0.0042 },
+    { id: 'json-extract-02', passed: true, score: 0.95, latencyMs: 640, tokens: 950, costUsd: 0.0031 },
+    { id: 'auth-edge-03', passed: false, score: 0.2, latencyMs: 1100, tokens: 1850, costUsd: 0.0065 },
+    { id: 'regex-parse-04', passed: true, score: 1.0, latencyMs: 510, tokens: 780, costUsd: 0.0024 },
+  ];
+  const candidate: EvalCase[] = [
+    { id: 'sql-join-01', passed: true, score: 1.0, latencyMs: 690, tokens: 980, costUsd: 0.0034 },
+    { id: 'json-extract-02', passed: false, score: 0.35, latencyMs: 910, tokens: 1420, costUsd: 0.0048 },
+    { id: 'auth-edge-03', passed: true, score: 0.92, latencyMs: 740, tokens: 1250, costUsd: 0.0044 },
+    { id: 'regex-parse-04', passed: true, score: 1.0, latencyMs: 490, tokens: 760, costUsd: 0.0023 },
+  ];
+  return { baseline, candidate };
+}

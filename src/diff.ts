@@ -186,6 +186,39 @@ export function diffEvalRuns(baseline: EvalCase[], candidate: EvalCase[]): EvalD
   };
 }
 
+export interface CategorySummary {
+  category: string;
+  count: number;
+  baselinePassRatePct: number;
+  candidatePassRatePct: number;
+  passRateDeltaPct: number;
+}
+
+export function summarizeByCategory(baseline: EvalCase[], candidate: EvalCase[]): CategorySummary[] {
+  const categories = new Set<string>();
+  for (const c of baseline) categories.add(c.category ?? 'uncategorized');
+  for (const c of candidate) categories.add(c.category ?? 'uncategorized');
+
+  const rate = (arr: EvalCase[]) =>
+    arr.length ? Number(((arr.filter((x) => x.passed).length / arr.length) * 100).toFixed(1)) : 0;
+
+  return [...categories]
+    .sort()
+    .map((category) => {
+      const b = baseline.filter((c) => (c.category ?? 'uncategorized') === category);
+      const c = candidate.filter((x) => (x.category ?? 'uncategorized') === category);
+      const bRate = rate(b);
+      const cRate = rate(c);
+      return {
+        category,
+        count: Math.max(b.length, c.length),
+        baselinePassRatePct: bRate,
+        candidatePassRatePct: cRate,
+        passRateDeltaPct: Number((cRate - bRate).toFixed(1)),
+      };
+    });
+}
+
 export function buildDemoRuns(): { baseline: EvalCase[]; candidate: EvalCase[] } {
   const baseline: EvalCase[] = [
     { id: 'sql-join-01', passed: true, score: 1.0, latencyMs: 820, tokens: 1200, costUsd: 0.0042 },

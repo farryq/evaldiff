@@ -1,6 +1,6 @@
 {
   "name": "@farryq/evaldiff",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "1-second local LLM eval & benchmark diff CLI — compare baseline vs. candidate JSON/JSONL eval runs to catch accuracy regressions, latency/token spikes, and newly broken cases.",
   "homepage": "https://github.com/farryq/evaldiff#readme",
   "repository": {

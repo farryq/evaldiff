@@ -3,7 +3,9 @@ export {
   diffEvalRuns,
   loadEvalFile,
   parseEvalContent,
+  summarizeByCategory,
   type CaseDelta,
+  type CategorySummary,
   type EvalCase,
   type EvalDiffReport,
 } from './diff.js';

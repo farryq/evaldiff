@@ -219,6 +219,28 @@ export function summarizeByCategory(baseline: EvalCase[], candidate: EvalCase[])
     });
 }
 
+export interface CostEfficiencySummary {
+  baselineCostPerPassUsd: number;
+  candidateCostPerPassUsd: number;
+  costPerPassDeltaPct: number;
+}
+
+export function computeCostEfficiencyDelta(report: EvalDiffReport): CostEfficiencySummary {
+  const basePassCount = Math.round((report.baselinePassRatePct / 100) * report.baselineCount);
+  const candPassCount = Math.round((report.candidatePassRatePct / 100) * report.candidateCount);
+  const baseCpp = basePassCount > 0 ? Number((report.baselineTotalCostUsd / basePassCount).toFixed(6)) : 0;
+  const candCpp = candPassCount > 0 ? Number((report.candidateTotalCostUsd / candPassCount).toFixed(6)) : 0;
+  return {
+    baselineCostPerPassUsd: baseCpp,
+    candidateCostPerPassUsd: candCpp,
+    costPerPassDeltaPct: pctChange(baseCpp, candCpp),
+  };
+}
+
+export function findLatencyOutliers(cases: EvalCase[], thresholdMs = 2000): EvalCase[] {
+  return cases.filter((c) => c.latencyMs >= thresholdMs).sort((a, b) => b.latencyMs - a.latencyMs);
+}
+
 export function buildDemoRuns(): { baseline: EvalCase[]; candidate: EvalCase[] } {
   const baseline: EvalCase[] = [
     { id: 'sql-join-01', passed: true, score: 1.0, latencyMs: 820, tokens: 1200, costUsd: 0.0042 },

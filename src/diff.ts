@@ -241,6 +241,50 @@ export function findLatencyOutliers(cases: EvalCase[], thresholdMs = 2000): Eval
   return cases.filter((c) => c.latencyMs >= thresholdMs).sort((a, b) => b.latencyMs - a.latencyMs);
 }
 
+export interface ReleaseGateThresholds {
+  maxRegressions?: number;
+  minPassRateDelta?: number;
+  maxCostIncreasePct?: number;
+}
+
+export interface ReleaseGateResult {
+  approved: boolean;
+  failures: string[];
+  summary: string;
+}
+
+export function evaluateReleaseGate(
+  report: EvalDiffReport,
+  thresholds: ReleaseGateThresholds = {}
+): ReleaseGateResult {
+  const maxReg = thresholds.maxRegressions ?? 0;
+  const minDeltaPct = thresholds.minPassRateDelta ?? 0;
+  const maxCostPct = thresholds.maxCostIncreasePct ?? 25;
+  const failures: string[] = [];
+
+  if (report.regressedCount > maxReg) {
+    failures.push(`Regressions (${report.regressedCount}) exceed max allowed (${maxReg}).`);
+  }
+  if (report.passRateDeltaPct < minDeltaPct) {
+    failures.push(`Pass-rate delta (${report.passRateDeltaPct.toFixed(1)}%) is below minimum (${minDeltaPct.toFixed(1)}%).`);
+  }
+  if (report.baselineTotalCostUsd > 0) {
+    const costPct = ((report.candidateTotalCostUsd - report.baselineTotalCostUsd) / report.baselineTotalCostUsd) * 100;
+    if (costPct > maxCostPct) {
+      failures.push(`Cost increased by ${costPct.toFixed(1)}% (limit: +${maxCostPct}%).`);
+    }
+  }
+
+  const approved = failures.length === 0;
+  return {
+    approved,
+    failures,
+    summary: approved
+      ? `APPROVED: ${report.improvedCount} improvement(s), ${report.regressedCount} regression(s).`
+      : `BLOCKED: ${failures.join(' ')}`,
+  };
+}
+
 export function buildDemoRuns(): { baseline: EvalCase[]; candidate: EvalCase[] } {
   const baseline: EvalCase[] = [
     { id: 'sql-join-01', passed: true, score: 1.0, latencyMs: 820, tokens: 1200, costUsd: 0.0042 },

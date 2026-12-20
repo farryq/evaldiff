@@ -15,7 +15,7 @@ program
   .description(
     '1-second local LLM eval & benchmark diff CLI — catch accuracy regressions, P95 latency/token spikes, and McNemar significance.'
   )
-  .version('0.3.0')
+  .version('0.6.1')
   .argument('[baseline]', 'Baseline eval JSON/JSONL file')
   .argument('[candidate]', 'Candidate eval JSON/JSONL file')
   .option('-f, --format <type>', 'Output format: table | json | markdown | html | junit | sarif', 'table')
